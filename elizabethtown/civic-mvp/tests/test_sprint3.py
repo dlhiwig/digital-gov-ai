@@ -7,7 +7,7 @@ from gis import query_city, preview_url
 class Sprint3(unittest.TestCase):
     def setUp(self):
         self.db=open_db(":memory:")
-        self.source=REGISTRY["sources"][-1]
+        self.source=next(s for s in REGISTRY["sources"] if s["id"]=="county-budgets")
         self.items=list(discover(self.source,'<a href="/Archive.aspx?ADID=1">001 Series 1978 - Fiscal Year Budget 1978-1979</a><a href="/Archive.aspx?ADID=2">003 Series 1978 - Amending Budget</a><a href="/Archive.aspx?ADID=3">323 Series 2020 | Amending Solid Waste Control</a>'))
     def tearDown(self):
         self.db.close()
