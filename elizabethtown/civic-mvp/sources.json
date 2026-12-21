@@ -33,6 +33,15 @@
       "kind": "ordinances",
       "url": "https://www.hardincountyky.gov/Archive.aspx?ADID=&AMID=39&Type=",
       "automated": true
+    },
+    {
+      "id": "county-budgets",
+      "jurisdiction": "hardin",
+      "body": "Fiscal Court",
+      "kind": "ordinances",
+      "url": "https://www.hardincountyky.gov/Archive.aspx?dtiEndDate=&dtiStartDate=&lngArchiveMasterID=39&txtDateRange=&txtKeywords=Fiscal+Year+Budget&ysnExecuteSearch=1",
+      "automated": true,
+      "source_note": "Official Financials \u2192 Archived Ordinances and Budgets \u2192 Budgets link; use only explicitly listed document links."
     }
   ],
   "services": [
