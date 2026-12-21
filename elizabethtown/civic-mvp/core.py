@@ -303,7 +303,22 @@ def record_year(item):
 
 def canonical_url(url):
     p=urlparse(url)
-    return urlunparse((p.scheme,p.netloc.lower().removeprefix("www."),p.path,"",urlencode(sorted(parse_qsl(p.query,keep_blank_values=True))),""))
+    host=p.netloc.lower().removeprefix("www.")
+    params=parse_qsl(p.query,keep_blank_values=True)
+    # Archive listings use the same ADID with or without empty AMID/Type placeholders.
+    if host=="hardincountyky.gov" and p.path.lower()=="/archive.aspx" and any(k=="ADID" and v for k,v in params):
+        params=[(k,v) for k,v in params if not (k in ("AMID","Type") and v=="")]
+    return urlunparse((p.scheme,host,p.path,"",urlencode(sorted(params)),""))
+
+def normalize_inventory(conn):
+    """Collapse known equivalent archive links without deleting underlying documents."""
+    rows=list(conn.execute("SELECT * FROM archive_inventory ORDER BY rowid"))
+    for row in rows:
+        key=hashlib.sha256(canonical_url(row["source_url"]).encode()).hexdigest()
+        if key!=row["inventory_id"]:
+            conn.execute("UPDATE OR IGNORE archive_inventory SET inventory_id=? WHERE inventory_id=?",(key,row["inventory_id"]))
+            conn.execute("DELETE FROM archive_inventory WHERE inventory_id=?",(row["inventory_id"],))
+    conn.commit()
 
 def inventory_items(conn, source, items):
     for item in items:
@@ -334,6 +349,7 @@ def refresh(conn, data_dir, limit=10, delay=10, selected=None, target_years=None
     """Robots-aware serial collection with date-stratified historical sampling."""
     raw=Path(data_dir)/"raw";raw.mkdir(parents=True,exist_ok=True)
     policy=CrawlPolicy(delay)
+    normalize_inventory(conn)
     for source in REGISTRY["sources"]:
         if selected and source["id"] != selected:continue
         discovered=indexed=0;errors=[]
