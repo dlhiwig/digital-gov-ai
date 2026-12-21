@@ -1,19 +1,81 @@
 {
   "sources": [
-    {"id":"city-meetings","jurisdiction":"elizabethtown","body":"City Council","kind":"meetings","url":"https://www.elizabethtownky.org/government/city_clerk/meeting_minutes_/index.php"},
-    {"id":"city-ordinances","jurisdiction":"elizabethtown","body":"City Council","kind":"ordinances","url":"https://www.elizabethtownky.org/government/city_clerk/city_ordinances.php"},
-    {"id":"county-meetings","jurisdiction":"hardin","body":"Fiscal Court","kind":"meetings","url":"https://hardincountyky.gov/AgendaCenter/Fiscal-Court-2/"},
-    {"id":"county-ordinances","jurisdiction":"hardin","body":"Fiscal Court","kind":"ordinances","url":"https://www.hardincountyky.gov/Archive.aspx?ADID=&AMID=39&Type="}
+    {
+      "id": "city-meetings",
+      "jurisdiction": "elizabethtown",
+      "body": "City Council",
+      "kind": "meetings",
+      "url": "https://www.elizabethtownky.org/government/city_clerk/meeting_minutes_/index.php",
+      "automated": false,
+      "hold_reason": "Crawler hold: robots permission could not be established on 2026-12-20; seek a City Clerk-approved export or lawfully downloaded PDFs for manual import."
+    },
+    {
+      "id": "city-ordinances",
+      "jurisdiction": "elizabethtown",
+      "body": "City Council",
+      "kind": "ordinances",
+      "url": "https://www.elizabethtownky.org/government/city_clerk/city_ordinances.php",
+      "automated": false,
+      "hold_reason": "Crawler hold: robots permission could not be established on 2026-12-20; seek a City Clerk-approved export or lawfully downloaded PDFs for manual import."
+    },
+    {
+      "id": "county-meetings",
+      "jurisdiction": "hardin",
+      "body": "Fiscal Court",
+      "kind": "meetings",
+      "url": "https://hardincountyky.gov/AgendaCenter/Fiscal-Court-2/",
+      "automated": true
+    },
+    {
+      "id": "county-ordinances",
+      "jurisdiction": "hardin",
+      "body": "Fiscal Court",
+      "kind": "ordinances",
+      "url": "https://www.hardincountyky.gov/Archive.aspx?ADID=&AMID=39&Type=",
+      "automated": true
+    }
   ],
-  "services":[
-    {"jurisdiction":"elizabethtown","title":"City government and residential services","url":"https://www.elizabethtownky.org/"},
-    {"jurisdiction":"elizabethtown","title":"City Council agendas and minutes","url":"https://www.elizabethtownky.org/government/city_clerk/meeting_minutes_/index.php"},
-    {"jurisdiction":"elizabethtown","title":"City ordinances","url":"https://www.elizabethtownky.org/government/city_clerk/city_ordinances.php"},
-    {"jurisdiction":"elizabethtown","title":"City zoning map","url":"https://gis.elizabethtownky.org/apps/infomap/index.html?webmap=e1019a7f760a43babd7d51560a898320"},
-    {"jurisdiction":"hardin","title":"County government and public services","url":"https://hardincountyky.gov/"},
-    {"jurisdiction":"hardin","title":"Fiscal Court agendas and minutes","url":"https://hardincountyky.gov/AgendaCenter/Fiscal-Court-2/"},
-    {"jurisdiction":"hardin","title":"County ordinance archives","url":"https://hardincountyky.gov/392/Archived-Ordinances-and-Budgets"},
-    {"jurisdiction":"hardin","title":"County GIS maps","url":"https://www.hardincountyky.gov/336/Geographic-Information-Systems-GIS"}
+  "services": [
+    {
+      "jurisdiction": "elizabethtown",
+      "title": "City government and residential services",
+      "url": "https://www.elizabethtownky.org/"
+    },
+    {
+      "jurisdiction": "elizabethtown",
+      "title": "City Council agendas and minutes",
+      "url": "https://www.elizabethtownky.org/government/city_clerk/meeting_minutes_/index.php"
+    },
+    {
+      "jurisdiction": "elizabethtown",
+      "title": "City ordinances",
+      "url": "https://www.elizabethtownky.org/government/city_clerk/city_ordinances.php"
+    },
+    {
+      "jurisdiction": "elizabethtown",
+      "title": "City zoning map",
+      "url": "https://gis.elizabethtownky.org/apps/infomap/index.html?webmap=e1019a7f760a43babd7d51560a898320"
+    },
+    {
+      "jurisdiction": "hardin",
+      "title": "County government and public services",
+      "url": "https://hardincountyky.gov/"
+    },
+    {
+      "jurisdiction": "hardin",
+      "title": "Fiscal Court agendas and minutes",
+      "url": "https://hardincountyky.gov/AgendaCenter/Fiscal-Court-2/"
+    },
+    {
+      "jurisdiction": "hardin",
+      "title": "County ordinance archives",
+      "url": "https://hardincountyky.gov/392/Archived-Ordinances-and-Budgets"
+    },
+    {
+      "jurisdiction": "hardin",
+      "title": "County GIS maps",
+      "url": "https://www.hardincountyky.gov/336/Geographic-Information-Systems-GIS"
+    }
   ],
-  "zone_layer":"https://gis.elizabethtownky.org/server/rest/services/ZoningMap/MapServer/2"
+  "zone_layer": "https://gis.elizabethtownky.org/server/rest/services/ZoningMap/MapServer/2"
 }
