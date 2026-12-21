@@ -47,6 +47,26 @@ def ensure_schema(conn):
       category TEXT NOT NULL, context TEXT NOT NULL, review TEXT NOT NULL,
       PRIMARY KEY(document_id,page,line_number,char_offset))""")
 
+def ensure_reviewed_schema(conn):
+    conn.execute("""CREATE TABLE IF NOT EXISTS reviewed_budget (
+      document_id INTEGER NOT NULL, page INTEGER NOT NULL, fiscal_year TEXT NOT NULL,
+      fund TEXT NOT NULL, amount_cents INTEGER NOT NULL, basis TEXT NOT NULL,
+      review TEXT NOT NULL, PRIMARY KEY(document_id,page,fiscal_year,fund,basis))""")
+
+def import_reviewed_budget(conn,rows):
+    """Ingest explicitly human/visually reviewed values, matched against source PDF hash."""
+    ensure_reviewed_schema(conn)
+    for row in rows:
+        d=conn.execute("SELECT d.id FROM documents d JOIN pages p ON p.document_id=d.id WHERE d.sha256=? AND p.page=? AND d.jurisdiction=?",
+                       (row["sha256"],row["page"],row["jurisdiction"])).fetchone()
+        if not d:raise ValueError("Reviewed budget source page not present")
+        if type(row["amount_cents"]) is not int or row["amount_cents"]<0 or row["basis"]!="Original budget appropriation":
+            raise ValueError("Invalid amount or basis")
+        conn.execute("INSERT OR REPLACE INTO reviewed_budget VALUES(?,?,?,?,?,?,?)",
+                     (d["id"],row["page"],row["fiscal_year"],row["fund"],row["amount_cents"],row["basis"],row["review"]))
+    conn.commit()
+    return len(rows)
+
 def rebuild(conn):
     ensure_schema(conn)
     conn.execute("DELETE FROM financial_evidence")
@@ -70,10 +90,13 @@ def snapshot(conn,jurisdiction="",year=None,limit=30):
     for d in docs:
         k=document_kind(d["title"])
         categories[k]=categories.get(k,0)+1
+    ensure_reviewed_schema(conn)
     ids={d["id"] for d in docs}
+    reviewed=[dict(r) for r in conn.execute("""SELECT b.*,d.title,d.url,d.jurisdiction
+      FROM reviewed_budget b JOIN documents d ON d.id=b.document_id ORDER BY fiscal_year,fund""") if r["document_id"] in ids]
     candidates=[dict(r) for r in conn.execute("""SELECT f.*,d.title,d.url,d.jurisdiction,p.method
         FROM financial_evidence f JOIN documents d ON d.id=f.document_id
         JOIN pages p ON p.document_id=f.document_id AND p.page=f.page
         ORDER BY d.id DESC,f.page,f.line_number,f.char_offset""") if r["document_id"] in ids]
     return {"documents":len(docs),"archive_references":len(archive),"candidates":len(candidates),
-            "categories":categories,"rows":candidates[:limit],"verified_actuals":None}
+            "categories":categories,"rows":candidates[:limit],"reviewed":reviewed,"verified_actuals":None}
