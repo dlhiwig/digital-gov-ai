@@ -18,7 +18,7 @@ from urllib.robotparser import RobotFileParser
 
 ROOT = Path(__file__).parent
 REGISTRY = json.loads((ROOT / "sources.json").read_text())
-HOSTS = {"elizabethtownky.org", "www.elizabethtownky.org", "hardincountyky.gov", "www.hardincountyky.gov", "gis.elizabethtownky.org"}
+HOSTS = {"elizabethtownky.org", "www.elizabethtownky.org", "hardincountyky.gov", "www.hardincountyky.gov", "gis.elizabethtownky.org", "www.auditor.ky.gov", "auditor.ky.gov", "ky-hardincounty.civicplus.com", "tigerweb.geo.census.gov"}
 JURISDICTIONS = {"elizabethtown": "City of Elizabethtown", "hardin": "Hardin County"}
 MAX_BYTES = 30 * 1024 * 1024
 USER_AGENT = "DigitalGovAI-CivicResearch/0.1"
@@ -246,9 +246,9 @@ def manual_import(conn, data_dir, source_id, url, pdf_path, title, kind):
     source = next((s for s in REGISTRY["sources"] if s["id"] == source_id), None)
     if not source or not trusted(url):
         raise ValueError("Known source and official HTTPS URL required")
-    if (source["jurisdiction"] == "hardin") != ("hardincountyky.gov" in urlparse(url).hostname):
+    if urlparse(url).hostname != urlparse(source["url"]).hostname and urlparse(url).hostname.removeprefix("www.") != urlparse(source["url"]).hostname.removeprefix("www."):
         raise ValueError("Source jurisdiction does not match the URL")
-    if kind not in ({"agenda", "minutes"} if source["kind"]=="meetings" else {"ordinance"}):
+    if kind not in ({"agenda", "minutes"} if source["kind"]=="meetings" else ({source["kind"]} if source["kind"] in {"audit","plan","financial"} else {"ordinance"})):
         raise ValueError("Document kind does not match source")
     path=Path(pdf_path)
     if path.stat().st_size > MAX_BYTES:
@@ -298,7 +298,7 @@ def record_year(item):
     if date:return int(date[:4])
     number=ordinance_number(item)
     if number:return int(number.rsplit("-",1)[-1])
-    match=re.search(r"(?i)\bseries\s+((?:19|20)\d{2})\b",item["title"])
+    match=re.search(r"(?i)\b(?:series|FY)\s+((?:19|20)\d{2})\b",item["title"])
     return int(match.group(1)) if match else None
 
 def canonical_url(url):
@@ -357,8 +357,12 @@ def refresh(conn, data_dir, limit=10, delay=10, selected=None, target_years=None
             conn.execute("INSERT OR REPLACE INTO runs VALUES(?,?,?,?,?)",(source["id"],now(),0,0,source["hold_reason"]))
             conn.commit();print(source["id"],"on collection hold; no network request",flush=True);continue
         try:
-            page,_,_=policy.get(source["url"])
-            items=list(discover(source,page.decode("utf-8","replace")));discovered=len(items)
+            if source.get("direct_pdf"):
+                items=[{"source_id":source["id"],"jurisdiction":source["jurisdiction"],"body":source["body"],"kind":source["kind"],"title":source["title"],"status":"Official source document; interpretation unreviewed","url":source["url"]}]
+            else:
+                page,_,_=policy.get(source["url"])
+                items=list(discover(source,page.decode("utf-8","replace")))
+            discovered=len(items)
             inventory_items(conn,source,items)
             known={canonical_url(r[0]) for r in conn.execute("SELECT url FROM documents")}
             chosen=[] if catalog_only else select_downloads(items,known,limit,target_years,prefer)
@@ -389,7 +393,7 @@ def search(conn, q, jurisdiction="", kind="", limit=20):
     if jurisdiction in JURISDICTIONS:
         sql += " AND d.jurisdiction=?"
         args.append(jurisdiction)
-    if kind in ("minutes","agenda","ordinance"):
+    if kind in ("minutes","agenda","ordinance","audit","plan","financial"):
         sql += " AND d.kind=?"
         args.append(kind)
     sql += " ORDER BY bm25(records_fts) LIMIT ?"
@@ -417,6 +421,6 @@ def archive_search(conn,q,jurisdiction="",kind="",limit=50):
         where.append("("+" OR ".join("(title || ' ' || coalesce(record_year,'') || ' ' || coalesce(record_number,'')) LIKE ?" for _ in tokens)+")")
         args.extend("%"+t+"%" for t in tokens)
     if jurisdiction in JURISDICTIONS:where.append("jurisdiction=?");args.append(jurisdiction)
-    if kind in ("minutes","agenda","ordinance"):where.append("kind=?");args.append(kind)
+    if kind in ("minutes","agenda","ordinance","audit","plan","financial"):where.append("kind=?");args.append(kind)
     sql="SELECT * FROM archive_inventory"+(" WHERE "+" AND ".join(where) if where else "")+" ORDER BY record_year DESC,title LIMIT ?"
     return [dict(r) for r in conn.execute(sql,args+[min(limit,100)])]
