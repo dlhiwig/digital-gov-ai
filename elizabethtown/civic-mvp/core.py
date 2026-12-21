@@ -12,7 +12,7 @@ import shutil
 import time
 from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import urljoin, urlparse, parse_qs, unquote, urlencode
+from urllib.parse import urljoin, urlparse, parse_qs, unquote, urlencode, urlunparse, parse_qsl
 from urllib.request import Request, urlopen, build_opener, HTTPRedirectHandler
 from urllib.robotparser import RobotFileParser
 
@@ -125,6 +125,12 @@ def open_db(path):
       source_url TEXT NOT NULL, evidence_locator TEXT, abstract TEXT,
       observed_at TEXT NOT NULL, coverage TEXT NOT NULL);
     CREATE INDEX IF NOT EXISTS catalog_scope ON catalog(jurisdiction,kind,record_date);
+    CREATE TABLE IF NOT EXISTS archive_inventory (
+      inventory_id TEXT PRIMARY KEY, jurisdiction TEXT NOT NULL, kind TEXT NOT NULL,
+      title TEXT NOT NULL, record_year INTEGER, record_date TEXT, record_number TEXT,
+      source_url TEXT NOT NULL, listing_url TEXT NOT NULL, source_label TEXT NOT NULL,
+      observed_at TEXT NOT NULL, source_id TEXT NOT NULL);
+    CREATE INDEX IF NOT EXISTS archive_year ON archive_inventory(jurisdiction,record_year);
     CREATE TABLE IF NOT EXISTS candidates (
       document_id INTEGER NOT NULL, page INTEGER NOT NULL, kind TEXT NOT NULL,
       evidence TEXT NOT NULL, review TEXT NOT NULL DEFAULT 'needs human review',
@@ -135,14 +141,14 @@ def open_db(path):
 def date_from_record(item):
     # Metadata inferred from title/URL only. Never infer enactment date from an agenda.
     value=unquote(item["title"]+" "+item["url"])
-    for match in re.finditer(r"(?<!\d)(20\d{2})[-_.](\d{2})[-_.](\d{2})(?!\d)",value):
+    for match in re.finditer(r"(?<!\d)((?:19|20)\d{2})[-_.](\d{2})[-_.](\d{2})(?!\d)",value):
         try: return dt.date(*map(int,match.groups())).isoformat()
         except ValueError: pass
-    for match in re.finditer(r"/_(\d{2})(\d{2})(20\d{2})-",value):
+    for match in re.finditer(r"/_(\d{2})(\d{2})((?:19|20)\d{2})-",value):
         try:
             m,d,y=map(int,match.groups()); return dt.date(y,m,d).isoformat()
         except ValueError: pass
-    match=re.search(r"(?<!\d)(\d{1,2})/(\d{1,2})/(20\d{2}|\d{2})(?!\d)",value)
+    match=re.search(r"(?<!\d)(\d{1,2})/(\d{1,2})/((?:19|20)\d{2}|\d{2})(?!\d)",value)
     if match:
         try:
             m,d,y=map(int,match.groups()); return dt.date(y+2000 if y<100 else y,m,d).isoformat()
@@ -152,7 +158,7 @@ def date_from_record(item):
 def ordinance_number(item):
     if item["kind"] != "ordinance": return None
     value=unquote(item["title"]+" "+item["url"])
-    match=re.search(r"(?i)\b(?:ord(?:inance)?[ _#.-]*)?(\d{1,4}(?:-\d+)?)[ _-]*(?:series[ _-]*)?(20\d{2})\b",value)
+    match=re.search(r"(?i)\b(?:ord(?:inance)?[ _#.-]*)?(\d{1,4}(?:-\d+)?)[ _-]*(?:series[ _-]*)?((?:19|20)\d{2})\b",value)
     return match.group(1)+"-"+match.group(2) if match else None
 
 def candidate_lines(text):
@@ -287,9 +293,46 @@ class CrawlPolicy:
         self.guard(url)
         return fetch(url,guard=self.guard)
 
-def refresh(conn, data_dir, limit=10, delay=10, selected=None):
-    """Local researcher runs refresh; crawl with robots-aware pacing and no URL guessing."""
-    raw = Path(data_dir) / "raw"; raw.mkdir(parents=True, exist_ok=True)
+def record_year(item):
+    date=date_from_record(item)
+    if date:return int(date[:4])
+    number=ordinance_number(item)
+    if number:return int(number.rsplit("-",1)[-1])
+    match=re.search(r"(?i)\bseries\s+((?:19|20)\d{2})\b",item["title"])
+    return int(match.group(1)) if match else None
+
+def canonical_url(url):
+    p=urlparse(url)
+    return urlunparse((p.scheme,p.netloc.lower().removeprefix("www."),p.path,"",urlencode(sorted(parse_qsl(p.query,keep_blank_values=True))),""))
+
+def inventory_items(conn, source, items):
+    for item in items:
+        key=hashlib.sha256(canonical_url(item["url"]).encode()).hexdigest()
+        conn.execute("""INSERT INTO archive_inventory VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
+          ON CONFLICT(inventory_id) DO UPDATE SET observed_at=excluded.observed_at""",
+          (key,item["jurisdiction"],item["kind"],item["title"],record_year(item),date_from_record(item),
+          ordinance_number(item),item["url"],source["url"],item["status"],now(),source["id"]))
+    conn.commit()
+
+def select_downloads(items, known, limit, target_years=None, prefer="any"):
+    available=[i for i in items if canonical_url(i["url"]) not in known]
+    if not target_years:return available[:limit]
+    chosen=[]
+    def score(item):
+        t=item["title"].lower()
+        if prefer=="budget":
+            return (0 if "fiscal year budget" in t and not any(w in t for w in ("amend","reading","draft")) else 1,
+                    0 if "budget" in t else 1)
+        if prefer=="nonbudget":return (1 if "budget" in t else 0,)
+        return (0,)
+    for year in target_years:
+        group=sorted((i for i in available if record_year(i)==year and (prefer!="budget" or "budget" in i["title"].lower())),key=score)
+        if group and len(chosen)<limit:chosen.append(group[0])
+    return chosen
+
+def refresh(conn, data_dir, limit=10, delay=10, selected=None, target_years=None, prefer="any", catalog_only=False):
+    """Robots-aware serial collection with date-stratified historical sampling."""
+    raw=Path(data_dir)/"raw";raw.mkdir(parents=True,exist_ok=True)
     policy=CrawlPolicy(delay)
     for source in REGISTRY["sources"]:
         if selected and source["id"] != selected:continue
@@ -300,13 +343,12 @@ def refresh(conn, data_dir, limit=10, delay=10, selected=None):
         try:
             page,_,_=policy.get(source["url"])
             items=list(discover(source,page.decode("utf-8","replace")));discovered=len(items)
-            # Previously fetched URLs are skipped rather than repeatedly downloading the first N.
-            known={r[0] for r in conn.execute("SELECT url FROM documents WHERE source_id=?",(source["id"],))}
-            attempted=0
-            for item in items:
-                if item["url"] in known:continue
-                if attempted>=limit:break
-                attempted+=1
+            inventory_items(conn,source,items)
+            known={canonical_url(r[0]) for r in conn.execute("SELECT url FROM documents")}
+            chosen=[] if catalog_only else select_downloads(items,known,limit,target_years,prefer)
+            years_available=sorted({record_year(i) for i in items if record_year(i) is not None})
+            print(source["id"],"discovered",discovered,"inferred years",years_available,"selected",[(record_year(i),i["title"]) for i in chosen],flush=True)
+            for item in chosen:
                 try:
                     data,_,actual=policy.get(item["url"])
                     if not data.startswith(b"%PDF-"):raise ValueError("Not a PDF")
@@ -351,3 +393,14 @@ def zone_query(lat,lon):
     if result.get("error"):
         raise ValueError("City GIS service returned an error")
     return [str(f["attributes"]["Zone"]) for f in result.get("features",[]) if f.get("attributes",{}).get("Zone")],url
+
+def archive_search(conn,q,jurisdiction="",kind="",limit=50):
+    tokens=re.findall(r"[^\W_]+",q,re.UNICODE)[:8]
+    where=[];args=[]
+    if tokens:
+        where.append("("+" OR ".join("(title || ' ' || coalesce(record_year,'') || ' ' || coalesce(record_number,'')) LIKE ?" for _ in tokens)+")")
+        args.extend("%"+t+"%" for t in tokens)
+    if jurisdiction in JURISDICTIONS:where.append("jurisdiction=?");args.append(jurisdiction)
+    if kind in ("minutes","agenda","ordinance"):where.append("kind=?");args.append(kind)
+    sql="SELECT * FROM archive_inventory"+(" WHERE "+" AND ".join(where) if where else "")+" ORDER BY record_year DESC,title LIMIT ?"
+    return [dict(r) for r in conn.execute(sql,args+[min(limit,100)])]
