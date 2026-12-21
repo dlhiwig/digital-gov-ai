@@ -42,6 +42,53 @@
       "url": "https://www.hardincountyky.gov/Archive.aspx?dtiEndDate=&dtiStartDate=&lngArchiveMasterID=39&txtDateRange=&txtKeywords=Fiscal+Year+Budget&ysnExecuteSearch=1",
       "automated": true,
       "source_note": "Official Financials \u2192 Archived Ordinances and Budgets \u2192 Budgets link; use only explicitly listed document links."
+    },
+    {
+      "id": "state-hardin-audit",
+      "jurisdiction": "hardin",
+      "body": "Hardin County Fiscal Court",
+      "kind": "audit",
+      "url": "https://www.auditor.ky.gov/Auditreports/Hardin/2023HardinFC-SA-audit.pdf",
+      "direct_pdf": true,
+      "title": "FY 2023 Hardin County Fiscal Court audit",
+      "automated": true
+    },
+    {
+      "id": "county-roadmap",
+      "jurisdiction": "hardin",
+      "body": "Hardin County Fiscal Court",
+      "kind": "plan",
+      "url": "https://www.hardincountyky.gov/DocumentCenter/View/5254/Hardin-County-2030-Roadmap",
+      "direct_pdf": true,
+      "title": "Hardin County 2030 Roadmap (November 2026 revision)",
+      "automated": true
+    },
+    {
+      "id": "county-audits-folder",
+      "jurisdiction": "hardin",
+      "body": "Hardin County Finance",
+      "kind": "financial",
+      "url": "https://ky-hardincounty.civicplus.com/DocumentCenter/Index/99",
+      "automated": false,
+      "hold_reason": "Host robots.txt disallows general automated collection; request authorized export."
+    },
+    {
+      "id": "county-treasurer-folder",
+      "jurisdiction": "hardin",
+      "body": "Hardin County Finance",
+      "kind": "financial",
+      "url": "https://ky-hardincounty.civicplus.com/DocumentCenter/Index/101",
+      "automated": false,
+      "hold_reason": "Host robots.txt disallows general automated collection; request authorized export."
+    },
+    {
+      "id": "county-settlement-folder",
+      "jurisdiction": "hardin",
+      "body": "Hardin County Finance",
+      "kind": "financial",
+      "url": "https://ky-hardincounty.civicplus.com/DocumentCenter/Index/98",
+      "automated": false,
+      "hold_reason": "Host robots.txt disallows general automated collection; request authorized export."
     }
   ],
   "services": [
