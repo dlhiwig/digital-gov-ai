@@ -36,9 +36,34 @@ class CivicTest(unittest.TestCase):
         self.assertEqual(validate_claims(json.dumps(good),sources)[0]["source"],1)
         good["claims"][0]["source"]=2
         with self.assertRaises(ValueError): validate_claims(json.dumps(good),sources)
+    def test_catalog_is_not_document_evidence(self):
+        from core import import_catalog,catalog_search
+        import json
+        from pathlib import Path
+        conn=open_db(":memory:")
+        items=json.loads((Path(__file__).resolve().parents[1]/"city_catalog.json").read_text())
+        self.assertEqual(import_catalog(conn,items),45)
+        self.assertTrue(catalog_search(conn,"data center","elizabethtown","ordinance"))
+        self.assertEqual(search(conn,"data center","elizabethtown","ordinance"),[])
+        self.assertIn("Catalog references (not full-text documents)",page(conn,{"q":["data center"],"jurisdiction":["elizabethtown"]}))
+    def test_date_candidate_separation(self):
+        from core import date_from_record,candidate_lines,ordinance_number
+        self.assertEqual(date_from_record({"title":"Agenda","url":"https://hardincountyky.gov/AgendaCenter/ViewFile/Agenda/_12172026-289"}),"2026-12-17")
+        self.assertEqual(ordinance_number({"kind":"ordinance","title":"346 Series 2025", "url":"https://hardincountyky.gov/Archive.aspx?ADID=35"}),"346-2025")
+        kinds=[k for k,_ in candidate_lines("Motion to authorize.\n$1,000 for proposal.\nRoll call vote pending.")]
+        self.assertEqual(kinds,["motion","financial_reference","vote"])
+    def test_city_crawler_hold(self):
+        from unittest.mock import patch
+        import tempfile
+        from core import refresh
+        conn=open_db(":memory:")
+        with tempfile.TemporaryDirectory() as folder,patch("core.fetch") as request:
+            refresh(conn,folder,1,selected="city-meetings")
+            request.assert_not_called()
+            self.assertIn("Crawler hold",conn.execute("SELECT error FROM runs").fetchone()[0])
     def test_no_fake_data_and_escape(self):
         conn=open_db(":memory:")
-        self.assertIn("No records ingested yet",page(conn,{}))
+        self.assertIn("No PDF records ingested yet",page(conn,{}))
         self.assertNotIn('<script>alert',page(conn,{"q":['<script>alert(1)</script>']}))
         self.assertFalse(trusted("https://hardincountyky.gov.evil.test/"))
         self.assertFalse(trusted("http://hardincountyky.gov/"))
