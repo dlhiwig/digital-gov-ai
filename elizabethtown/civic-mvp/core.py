@@ -6,6 +6,9 @@ import io
 import json
 import re
 import sqlite3
+import subprocess
+import tempfile
+import shutil
 import time
 from html.parser import HTMLParser
 from pathlib import Path
@@ -35,10 +38,16 @@ class SafeRedirect(HTTPRedirectHandler):
             raise ValueError("Redirect outside source allowlist")
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
-def fetch(url, max_bytes=MAX_BYTES):
+def fetch(url, max_bytes=MAX_BYTES, guard=None):
     if not trusted(url):
         raise ValueError("URL outside source allowlist")
-    with build_opener(SafeRedirect()).open(Request(url, headers={"User-Agent":USER_AGENT}), timeout=15) as r:
+    class GuardedRedirect(SafeRedirect):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            redirected=super().redirect_request(req,fp,code,msg,headers,newurl)
+            if guard is not None:
+                guard(newurl)
+            return redirected
+    with build_opener(GuardedRedirect()).open(Request(url, headers={"User-Agent":USER_AGENT}), timeout=25) as r:
         data = r.read(max_bytes + 1)
         if len(data) > max_bytes:
             raise ValueError("Response too large")
@@ -104,30 +113,127 @@ def open_db(path):
     CREATE VIRTUAL TABLE IF NOT EXISTS records_fts USING fts5(document_id UNINDEXED,page UNINDEXED,title,text);
     CREATE TABLE IF NOT EXISTS runs (source_id TEXT PRIMARY KEY,last_attempt TEXT,discovered INTEGER,indexed INTEGER,error TEXT);
     """)
+    for col,definition in [("record_date","TEXT"),("record_number","TEXT")]:
+        if col not in {r[1] for r in conn.execute("PRAGMA table_info(documents)")}:
+            conn.execute(f"ALTER TABLE documents ADD COLUMN {col} {definition}")
+    if "method" not in {r[1] for r in conn.execute("PRAGMA table_info(pages)")}:
+        conn.execute("ALTER TABLE pages ADD COLUMN method TEXT DEFAULT 'legacy'")
+    conn.executescript("""
+    CREATE TABLE IF NOT EXISTS catalog (
+      id TEXT PRIMARY KEY, jurisdiction TEXT NOT NULL, kind TEXT NOT NULL,
+      title TEXT NOT NULL, record_date TEXT, record_number TEXT,
+      source_url TEXT NOT NULL, evidence_locator TEXT, abstract TEXT,
+      observed_at TEXT NOT NULL, coverage TEXT NOT NULL);
+    CREATE INDEX IF NOT EXISTS catalog_scope ON catalog(jurisdiction,kind,record_date);
+    CREATE TABLE IF NOT EXISTS candidates (
+      document_id INTEGER NOT NULL, page INTEGER NOT NULL, kind TEXT NOT NULL,
+      evidence TEXT NOT NULL, review TEXT NOT NULL DEFAULT 'needs human review',
+      UNIQUE(document_id,page,kind,evidence));
+    """)
     return conn
 
-def extract_pdf(data):
+def date_from_record(item):
+    # Metadata inferred from title/URL only. Never infer enactment date from an agenda.
+    value=unquote(item["title"]+" "+item["url"])
+    for match in re.finditer(r"(?<!\d)(20\d{2})[-_.](\d{2})[-_.](\d{2})(?!\d)",value):
+        try: return dt.date(*map(int,match.groups())).isoformat()
+        except ValueError: pass
+    for match in re.finditer(r"/_(\d{2})(\d{2})(20\d{2})-",value):
+        try:
+            m,d,y=map(int,match.groups()); return dt.date(y,m,d).isoformat()
+        except ValueError: pass
+    match=re.search(r"(?<!\d)(\d{1,2})/(\d{1,2})/(20\d{2}|\d{2})(?!\d)",value)
+    if match:
+        try:
+            m,d,y=map(int,match.groups()); return dt.date(y+2000 if y<100 else y,m,d).isoformat()
+        except ValueError: pass
+    return None
+
+def ordinance_number(item):
+    if item["kind"] != "ordinance": return None
+    value=unquote(item["title"]+" "+item["url"])
+    match=re.search(r"(?i)\b(?:ord(?:inance)?[ _#.-]*)?(\d{1,4}(?:-\d+)?)[ _-]*(?:series[ _-]*)?(20\d{2})\b",value)
+    return match.group(1)+"-"+match.group(2) if match else None
+
+def candidate_lines(text):
+    """Conservative page-local evidence candidates, not verified decisions or spending."""
+    patterns={"motion":r"\b(?:motion|moved|seconded)\b","vote":r"\b(?:roll call vote|voted|votes?|aye|nay|abstain)\b",
+              "financial_reference":r"\$\s?\d[\d,]*(?:\.\d{2})?"}
+    for line in text.splitlines():
+        line=" ".join(line.split())
+        if not line: continue
+        for label,pat in patterns.items():
+            if re.search(pat,line,re.I):
+                yield label,line[:500]
+
+def extract_pdf(data, ocr=True, max_ocr_pages=15):
     from pypdf import PdfReader
     reader = PdfReader(io.BytesIO(data))
     if reader.is_encrypted:
         raise ValueError("Encrypted PDF")
-    return [(i+1, page.extract_text() or "") for i,page in enumerate(reader.pages)]
+    pages=[]
+    can_ocr=ocr and shutil.which("pdftoppm") and shutil.which("tesseract")
+    used=0
+    with tempfile.TemporaryDirectory() as temp:
+        pdf=Path(temp)/"source.pdf"
+        if can_ocr: pdf.write_bytes(data)
+        for i,page in enumerate(reader.pages,1):
+            try: native=page.extract_text() or ""
+            except Exception: native=""
+            method="native" if len(native.strip())>=40 else "OCR needed"
+            if method=="OCR needed" and can_ocr and used<max_ocr_pages:
+                used+=1
+                try:
+                    prefix=Path(temp)/"page"
+                    subprocess.run(["pdftoppm","-f",str(i),"-l",str(i),"-r","180","-singlefile","-png",str(pdf),str(prefix)],check=True,timeout=30,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+                    proc=subprocess.run(["tesseract",str(prefix)+".png","stdout","-l","eng"],check=True,timeout=30,capture_output=True,text=True,encoding="utf-8",errors="replace")
+                    if len(proc.stdout.strip())>len(native.strip()):
+                        native=proc.stdout; method="OCR (unreviewed)"
+                except (OSError,subprocess.SubprocessError): pass
+            pages.append((i,native,method))
+    return pages
 
 def index_document(conn, item, data, pages):
     digest = hashlib.sha256(data).hexdigest()
-    total = sum(len(t.strip()) for _,t in pages)
-    review = "text extracted; unreviewed" if total else "OCR needed"
-    result = conn.execute("""INSERT OR IGNORE INTO documents(jurisdiction,body,kind,title,status,url,source_id,sha256,retrieved_at,review) VALUES(?,?,?,?,?,?,?,?,?,?)""",
-        tuple(item[key] for key in ("jurisdiction","body","kind","title","status","url","source_id")) + (digest,now(),review))
+    normalized=[(row[0],row[1],row[2] if len(row)>2 else ("native" if row[1].strip() else "OCR needed")) for row in pages]
+    missing=sum(method=="OCR needed" for _,_,method in normalized)
+    review=("OCR needed" if missing==len(normalized) else ("partial text; OCR needed" if missing else "text extracted; unreviewed"))
+    result = conn.execute("""INSERT OR IGNORE INTO documents(jurisdiction,body,kind,title,status,url,source_id,sha256,retrieved_at,review,record_date,record_number) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
+        tuple(item[key] for key in ("jurisdiction","body","kind","title","status","url","source_id")) + (digest,now(),review,date_from_record(item),ordinance_number(item)))
     if result.rowcount == 0:
         return False
     doc_id = result.lastrowid
-    for page,text in pages:
-        conn.execute("INSERT INTO pages VALUES(?,?,?)",(doc_id,page,text))
+    for page,text,method in normalized:
+        conn.execute("INSERT INTO pages(document_id,page,text,method) VALUES(?,?,?,?)",(doc_id,page,text,method))
         if text.strip():
             conn.execute("INSERT INTO records_fts VALUES(?,?,?,?)",(doc_id,page,item["title"],text))
+            for kind,evidence in candidate_lines(text):
+                conn.execute("INSERT OR IGNORE INTO candidates(document_id,page,kind,evidence) VALUES(?,?,?,?)",(doc_id,page,kind,evidence))
     conn.commit()
     return True
+
+def import_catalog(conn, records):
+    """Source-backed metadata only. Catalog abstracts never enter full-text document FTS."""
+    count=0
+    for item in records:
+        if item["jurisdiction"] not in JURISDICTIONS or item["kind"] not in {"minutes","agenda","ordinance","resolution"} or not trusted(item["source_url"]):
+            raise ValueError("Invalid official-source catalog item")
+        if item["jurisdiction"]=="elizabethtown" and "hardincountyky.gov" in urlparse(item["source_url"]).hostname:
+            raise ValueError("Catalog jurisdiction mismatch")
+        if item["jurisdiction"]=="hardin" and "elizabethtownky.org" in urlparse(item["source_url"]).hostname:
+            raise ValueError("Catalog jurisdiction mismatch")
+        fields=["id","jurisdiction","kind","title","record_date","record_number","source_url","evidence_locator","abstract","observed_at","coverage"]
+        conn.execute("INSERT OR REPLACE INTO catalog VALUES("+",".join("?" for _ in fields)+")",tuple(item.get(f) for f in fields));count+=1
+    conn.commit();return count
+
+def catalog_search(conn,q,jurisdiction="",kind="",limit=30):
+    tokens=re.findall(r"[^\W_]+",q,re.UNICODE)[:8]
+    if not tokens:return []
+    where=["("+" OR ".join("(title || ' ' || coalesce(abstract,'') || ' ' || coalesce(record_date,'') || ' ' || coalesce(record_number,'')) LIKE ?" for _ in tokens)+")"]
+    args=["%"+t+"%" for t in tokens]
+    if jurisdiction in JURISDICTIONS:where.append("jurisdiction=?");args.append(jurisdiction)
+    if kind in ("minutes","agenda","ordinance","resolution"):where.append("kind=?");args.append(kind)
+    return [dict(r) for r in conn.execute("SELECT * FROM catalog WHERE "+" AND ".join(where)+" ORDER BY record_date DESC,record_number DESC LIMIT ?",args+[limit])]
 
 def manual_import(conn, data_dir, source_id, url, pdf_path, title, kind):
     """Import a lawfully obtained local PDF; never downloads or bypasses a source policy."""
@@ -149,60 +255,78 @@ def manual_import(conn, data_dir, source_id, url, pdf_path, title, kind):
     item={"source_id":source_id,"jurisdiction":source["jurisdiction"],"body":source["body"],"kind":kind,"title":title,"status":"unverified (manual import)","url":url}
     return index_document(conn,item,data,extract_pdf(data))
 
-def refresh(conn, data_dir, limit=10, delay=1.5, selected=None):
-    """Local researcher runs refresh. Raw PDFs remain outside Git. Check robots; fail closed."""
-    raw = Path(data_dir) / "raw"
-    raw.mkdir(parents=True, exist_ok=True)
-    robots = {}
-    def allowed(url):
-        p = urlparse(url)
-        host = p.hostname
-        if host not in robots:
+class CrawlPolicy:
+    """Honors robots, crawl-delay, redirects, and serial pacing across www aliases."""
+    def __init__(self, delay=10):
+        self.delay=max(delay,10)
+        self.robots={}
+        self.last={}
+    def pace(self,url,delay=None):
+        h=urlparse(url).hostname.removeprefix("www.")
+        required=max(self.delay,delay or 0)
+        if h in self.last:time.sleep(max(0,required-(time.monotonic()-self.last[h])))
+        self.last[h]=time.monotonic()
+    def policy(self,url):
+        p=urlparse(url);host=p.hostname
+        if host not in self.robots:
             try:
-                body,_,_ = fetch(f"https://{host}/robots.txt", 1024*1024)
-                rp = RobotFileParser()
-                rp.parse(body.decode("utf-8","replace").splitlines())
-                robots[host] = rp
-            except Exception:
-                robots[host] = None
-        return robots[host] is not None and robots[host].can_fetch(USER_AGENT,url)
+                robots_url=f"https://{host}/robots.txt"
+                self.pace(robots_url)
+                body,typ,actual=fetch(robots_url,1024*1024)
+                if typ!="text/plain" or "user-agent" not in body.decode("utf-8","replace").lower():
+                    raise ValueError("Unexpected robots response")
+                rp=RobotFileParser();rp.parse(body.decode("utf-8","replace").splitlines());self.robots[host]=rp
+            except Exception:self.robots[host]=None
+        return self.robots[host]
+    def guard(self,url):
+        rp=self.policy(url)
+        if rp is None or not rp.can_fetch(USER_AGENT,url):
+            raise ValueError("Robots unavailable or disallows collection; manual review needed")
+        self.pace(url,rp.crawl_delay(USER_AGENT))
+    def get(self,url):
+        self.guard(url)
+        return fetch(url,guard=self.guard)
+
+def refresh(conn, data_dir, limit=10, delay=10, selected=None):
+    """Local researcher runs refresh; crawl with robots-aware pacing and no URL guessing."""
+    raw = Path(data_dir) / "raw"; raw.mkdir(parents=True, exist_ok=True)
+    policy=CrawlPolicy(delay)
     for source in REGISTRY["sources"]:
-        if selected and source["id"] != selected:
-            continue
-        discovered = indexed = 0
-        errors = []
+        if selected and source["id"] != selected:continue
+        discovered=indexed=0;errors=[]
+        if source.get("automated") is False:
+            conn.execute("INSERT OR REPLACE INTO runs VALUES(?,?,?,?,?)",(source["id"],now(),0,0,source["hold_reason"]))
+            conn.commit();print(source["id"],"on collection hold; no network request",flush=True);continue
         try:
-            if not allowed(source["url"]):
-                raise ValueError("Robots unavailable or disallows collection; manual review needed")
-            page,_,_ = fetch(source["url"])
-            items = list(discover(source,page.decode("utf-8","replace")))
-            discovered = len(items)
-            for item in items[:limit]:
-                time.sleep(max(delay,1.0))
+            page,_,_=policy.get(source["url"])
+            items=list(discover(source,page.decode("utf-8","replace")));discovered=len(items)
+            # Previously fetched URLs are skipped rather than repeatedly downloading the first N.
+            known={r[0] for r in conn.execute("SELECT url FROM documents WHERE source_id=?",(source["id"],))}
+            attempted=0
+            for item in items:
+                if item["url"] in known:continue
+                if attempted>=limit:break
+                attempted+=1
                 try:
-                    if not allowed(item["url"]):
-                        raise ValueError("Robots unavailable or disallows collection")
-                    data,_,actual = fetch(item["url"])
-                    if not data.startswith(b"%PDF-"):
-                        raise ValueError("Not a PDF")
-                    digest = hashlib.sha256(data).hexdigest()
-                    (raw / (digest+".pdf")).write_bytes(data)
-                    pages = extract_pdf(data)
-                    indexed += int(index_document(conn,item,data,pages))
+                    data,_,actual=policy.get(item["url"])
+                    if not data.startswith(b"%PDF-"):raise ValueError("Not a PDF")
+                    digest=hashlib.sha256(data).hexdigest();(raw/(digest+".pdf")).write_bytes(data)
+                    pages=extract_pdf(data)
+                    indexed+=int(index_document(conn,item,data,pages))
+                    print(source["id"],"indexed",item["title"],len(pages),"pages",flush=True)
                 except Exception as exc:
                     errors.append(f"{item['title']}: {str(exc)[:120]}")
-        except Exception as exc:
-            errors.append(str(exc)[:200])
+        except Exception as exc: errors.append(str(exc)[:200])
         conn.execute("INSERT OR REPLACE INTO runs VALUES(?,?,?,?,?)",(source["id"],now(),discovered,indexed,"; ".join(errors[:5])))
         conn.commit()
-        print(source["id"],"discovered",discovered,"newly indexed",indexed,"errors",len(errors))
+        print(source["id"],"discovered",discovered,"newly indexed",indexed,"errors",len(errors),flush=True)
 
 def search(conn, q, jurisdiction="", kind="", limit=20):
-    tokens = re.findall(r"[^\W_]+",q, re.UNICODE)[:10]
+    tokens = [t for t in re.findall(r"[^\W_]+",q, re.UNICODE) if t.lower() not in {"the","a","an","to","for","of","in","and","is","are","what","when","where","does","did","how","was","were","on","with","from","about"}][:10]
     if not tokens:
         return []
     match = " OR ".join('"' + t + '"' for t in tokens)
-    sql = """SELECT d.*,f.page,snippet(records_fts,3,'[',']',' … ',28) AS excerpt FROM records_fts f JOIN documents d ON d.id=f.document_id WHERE records_fts MATCH ?"""
+    sql = """SELECT d.*,f.page,p.method,snippet(records_fts,3,'[',']',' … ',28) AS excerpt FROM records_fts f JOIN documents d ON d.id=f.document_id JOIN pages p ON p.document_id=d.id AND p.page=f.page WHERE records_fts MATCH ?"""
     args = [match]
     if jurisdiction in JURISDICTIONS:
         sql += " AND d.jurisdiction=?"
@@ -215,7 +339,7 @@ def search(conn, q, jurisdiction="", kind="", limit=20):
     return [dict(row) for row in conn.execute(sql,args)]
 
 def overview(conn):
-    return [dict(row) for row in conn.execute("SELECT jurisdiction,kind,count(*) AS records, sum(review='OCR needed') AS ocr_needed FROM documents GROUP BY jurisdiction,kind")]
+    return [dict(row) for row in conn.execute("SELECT jurisdiction,kind,count(*) AS records, sum(review LIKE '%OCR needed%') AS ocr_needed FROM documents GROUP BY jurisdiction,kind")]
 
 def zone_query(lat,lon):
     if not (-90 <= lat <= 90 and -180 <= lon <= 180):
