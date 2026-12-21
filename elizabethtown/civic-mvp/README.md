@@ -134,3 +134,29 @@ Tests use fixture data and mocked GIS responses. A live read-only city point que
 The optional private snapshot includes a scan-checked budget evidence table (six original fund appropriations across FY 1990-91 and 2000-01). Each value was visually checked against the original scan; not an audited actual, government-certified value, or amended budget. To reproduce the curated table after restoring the private snapshot's source PDFs and database: `python app.py finance-import-reviewed --reviewed-json .civic-data/reviewed_budget.json`. Import matches document hash, jurisdiction and page and keeps these values separate from OCR candidates. Finance rebuild preserves the reviewed table.
 
 If restoring a pre-normalization snapshot, `python app.py normalize-archive` collapses known equivalent county Archive.aspx ADID links (empty AMID/Type placeholders and www alias) without deleting underlying documents.
+
+## Sprint 4: audited comparison, infrastructure portfolio, and jurisdiction GIS
+
+```bash
+python app.py refresh --source state-hardin-audit --limit-per-source 1
+python app.py refresh --source county-roadmap --limit-per-source 1
+python app.py finance-rebuild
+python app.py import-intelligence --intelligence-json .civic-data/sprint4_evidence.json
+python app.py serve
+python -m unittest discover -s tests -v
+```
+
+The private Sprint 4 snapshot contains the official FY2023 Hardin County Fiscal Court audit (73 pages) and November 18, 2026 county roadmap (12 pages). These are exact, independently published source links, not guessed document IDs. State auditor access was allowed by robots; county CivicPlus financial folders (audits, treasurer, settlements) explicitly disallow general crawling and are on hold. The existing city records hold is unchanged. Acquire approved exports or lawfully obtained PDFs for manual import.
+
+The reviewed audit comparison table uses original/final budgets, actual receipts/disbursements/end balances and the printed variance, with signed integer cents, a fiscal period, accounting basis, PDF hash and printed/PDF page. It is deliberately restricted to three funds and FY2023, not all county funds or current-year actuals. The published audit has an unmodified regulatory-basis opinion and an adverse U.S. GAAP opinion. Expense execution is actual disbursements / final budget; variance is not proof of savings or fund health. Never add original and amended budgets, actuals, or fund balances across overlapping sources. Reviewed imports reconcile the printed variance and are separate from the unverified OCR evidence.
+
+The infrastructure tracker contains nine November 2026 roadmap source-reported milestones, allocations and objectives, not verified project completion. Amounts overlap and may represent a study, allocation or reported cost; the tracker never sums them. Roadmap dates are planned or historical labels, not real-time status. No sensitive infrastructure coordinates or property-owner details are collected.
+
+Census TIGERweb public city/county boundary point queries integrate the 2026 vintage (layers 28 and 82), alongside the existing city zoning service. A live test returned Hardin County and Elizabethtown; not a legal jurisdiction or parcel determination. County parcel service metadata (Schneider's HardinCountyKY_WFS Parcel Numbers layer) is publicly documented but property access and integration terms need verification with County GIS/PVA before parcel-level automation. County zoning is not inferred from Census or city layers; authoritative confirmation rests with planning officials.
+
+### Acquisition requests (drafts, not sent)
+City Clerk: request an approved bulk electronic export of City Council agendas, minutes, ordinances, adopted budgets, amendments and annual audits for 2020–2026, with document dates/identifiers, official source references and any redistribution/access requirements. Avoid private information and request publicly releasable versions only.
+
+County Finance: request annual and monthly treasurer statements, year-end settlements, budget amendment schedules, fund-level actuals and unrestricted cash reporting in PDF/CSV, with period, accounting basis and final/amended budget definitions.
+
+County GIS / Planning: request approved public parcel geometry and county zoning service access, metadata/vintage, CRS, fields, licensing and attribution requirements. Exclude owner names, personal contact data, and any restricted records. Obtain validation of appropriate authoritative boundaries and any limitations before using zoning layers in public research.
