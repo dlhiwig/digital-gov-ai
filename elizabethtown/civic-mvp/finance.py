@@ -15,7 +15,7 @@ def document_kind(title):
         return "Budget document (status not established)"
     if "audit" in t:return "Audit reference"
     if re.search(r"settlement|treasurer|cash balance|financial report",t):return "Financial report reference"
-    if re.search(r"bond|tax rate|tax levy|appropriation|standing order",t):return "Other financial document"
+    if re.search(r"bond|tax rate|tax levy|appropriation|standing order|recurring expenses",t):return "Other financial document"
     return None
 
 def money_candidates(text, category):
