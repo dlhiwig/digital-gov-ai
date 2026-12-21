@@ -1,7 +1,7 @@
 # Elizabethtown / Hardin County civic-data MVP
 
 An **independent, local research prototype**, not an official website or government
-partnership. This is the first implementation slice for the six-product MVP,
+partnership. This is the records-population sprint for the six-product MVP,
 additive to the existing MongoDB/Docker scaffold. City and county are separate
 jurisdictions; the combined view aggregates corpus metrics, not governmental powers.
 
@@ -15,12 +15,15 @@ python -m venv .venv
 # Activate the environment for your shell
 python -m pip install -r requirements.txt
 python -m unittest discover -s tests -v
-python app.py refresh --limit-per-source 10
+python app.py import-catalog
+python app.py refresh --source county-meetings --limit-per-source 5
+# Wait at least 10 seconds between separate refresh processes.
+python app.py refresh --source county-ordinances --limit-per-source 5
 python app.py serve --port 8000
 ```
 
-Browse http://127.0.0.1:8000. The server binds only to localhost. No sample data
-are included in the live index; before ingestion counts are genuinely zero.
+Browse http://127.0.0.1:8000. The server binds only to localhost. No synthetic data are included in the live index. The source-reviewed city catalog is
+metadata-only and is imported separately; its records do not enter the document FTS index.
 Tests use synthetic fixtures only. Raw PDF bytes and the SQLite database are
 stored locally under .civic-data/ and excluded from Git.
 
@@ -28,11 +31,11 @@ stored locally under .civic-data/ and excluded from Git.
 
 | Product | Implemented in this branch | Next increment |
 |---|---|---|
-| Ingestion | Allowlisted, linked public PDF discovery, polite limited downloads, robots checks, hashes, retrieval dates and source-level refresh status | Validate live collection, fill archive gaps, schedule refresh, OCR and document review |
-| Search | SQLite FTS5, page-level snippets, record-type and jurisdiction filters | Exact date/ordinance-number metadata, version supersession and scan-aware coverage |
+| Ingestion | Allowlisted, linked public PDF discovery, polite limited downloads, robots checks, hashes, retrieval dates and source-level refresh status | Fill archive gaps, add scheduling, verify OCR and document contents |
+| Search | SQLite FTS5, page-level snippets, record-type and jurisdiction filters | Validate inferred dates/numbers, version supersession and scan-aware coverage |
 | Cited assistant | Extractive retrieval with page and primary-source citations; optional local Ollama synthesis with source/quote checks; abstains on no evidence | Evaluate local RAG accuracy, including cross-jurisdiction and superseded records |
 | GIS | Official city and county map links, city ArcGIS base-zone point lookup | Validate county layers and jurisdiction boundaries; overlays and parcel analysis |
-| COP | Corpus coverage by city/county and record type; ingestion health | Validated public meeting/calendar metrics and project records |
+| COP | Separate PDF coverage, catalog references, unreviewed evidence candidates and ingestion health | Validated public meeting/calendar metrics and project records |
 | Services | Accessible-intent server-rendered HTML, official jurisdiction-specific service directory | Manual keyboard/screen-reader and WCAG 2.1 AA audit; service catalog expansion |
 
 ## Source inventory and limitations
@@ -48,7 +51,13 @@ City GIS layer 2 is a base-zone polygon service, not a parcel or official
 zoning determination. County website warns that its GIS is informational.
 No county geometry endpoint is assumed.
 
-Run a single source with `python app.py refresh --source county-meetings --limit-per-source 10`.
+**City collection hold:** the city website is undergoing a transition and the robots
+endpoint returned 403 in this workspace. City sources have automated collection disabled.
+Do not remove the hold without verifying the Clerk-approved access route and source policies.
+The 45-entry city catalog is based on official meeting and ordinance indexes plus an
+abstract of the January 13, 2025 joint meeting. It is not a corpus of city PDFs.
+
+Run a single county source with `python app.py refresh --source county-meetings --limit-per-source 10`.
 If automated collection is not permitted or cannot be established, manually obtain
 an eligible public PDF through the official site or an approved records request.
 Import it locally with `python app.py import-pdf --source city-meetings --pdf downloaded.pdf --url OFFICIAL_PDF_URL --title "Council meeting minutes" --kind minutes`.
@@ -60,10 +69,19 @@ endpoint patterns. It does not guess document identifiers, bypass login or
 robots restrictions, submit records requests, or write back to systems.
 Robots retrieval failure stops automated collection for that host; if PDFs are
 unavailable or pages loaded dynamically, review and obtain approved copies.
-Scanned PDFs with no text are indicated as OCR-needed; OCR is not implemented
-in this slice. Mixed scans and low-quality text need manual review.
-Versions are preserved with hash and retrieval timestamp; version counts may
-include revisions. No date/effective-law or signed-status verification yet.
+The serial crawler honors the robots crawl-delay, with a minimum 10-second interval
+shared across www aliases and checked redirects. It skips already indexed source URLs
+to allow incremental batches; a later refresh mode is needed to detect URL-preserving
+revisions.
+
+Page-level OCR is optional: install Poppler (pdftoppm) and Tesseract OCR with English
+language data and add both to PATH. If unavailable, low-text pages remain marked OCR
+needed. OCR is bounded to 15 pages per PDF per import; OCR output remains unreviewed.
+Versions carry hashes, retrieval timestamps, inferred meeting dates where available,
+inferred ordinance numbers and page extraction methods. None verifies adoption or
+effective-law status. On extraction, candidate lines containing motions, voting words,
+or dollar amounts are stored with document/page provenance in the candidates table;
+they are not validated decisions, payments, or expenditures. Review them manually.
 
 All output is unreviewed research. Keep the local database private until a
 records/privacy review, accessibility testing, source terms review, security
@@ -79,3 +97,18 @@ are passed to the local model; each accepted claim must include a known evidence
 and verbatim quote. This verifies references, not semantic accuracy. If the model
 is unavailable or fails validation, the assistant shows only retrieved evidence.
 Live local inference has not yet been tested.
+
+
+## Database snapshot
+
+The corpus SQLite file and original PDF downloads are **not published to GitHub**.
+A validated private snapshot can be placed at `.civic-data/records.sqlite` inside
+this folder (stop any running prototype before replacing the local file).
+If you have already collected records, back up your existing SQLite database first;
+do not overwrite it without resolving the two snapshots. Then run
+`python app.py serve --port 8000` as above.
+
+A catalog entry is a discovery reference; a PDF document row means original PDF bytes
+were obtained and hashed, but not that text was checked against every page. Search
+and the local AI assistant draw on the PDF index only; catalog matches appear in a
+separate list and are never used by the generative assistant.
