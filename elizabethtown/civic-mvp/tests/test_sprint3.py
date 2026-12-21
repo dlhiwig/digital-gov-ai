@@ -1,6 +1,6 @@
 import json
 import unittest
-from core import REGISTRY, open_db, discover, select_downloads, inventory_items, archive_search, search, index_document, record_year
+from core import REGISTRY, open_db, discover, select_downloads, inventory_items, archive_search, search, index_document, record_year, canonical_url
 from finance import document_kind, money_candidates, rebuild, snapshot
 from gis import query_city, preview_url
 
@@ -18,6 +18,8 @@ class Sprint3(unittest.TestCase):
         self.assertEqual(len(archive_search(self.db,"1978","hardin")),2)
         self.assertEqual(len(search(self.db,"1978")),0)
         self.assertEqual(record_year(self.items[0]),1978)
+        self.assertEqual(canonical_url("https://www.hardincountyky.gov/Archive.aspx?AMID=&Type=&ADID=1"),
+                         canonical_url("https://hardincountyky.gov/Archive.aspx?ADID=1"))
     def test_stratified_selection(self):
         picked=select_downloads(self.items,set(),3,[1978,2020],"budget")
         self.assertEqual(picked,[self.items[0]])
@@ -35,6 +37,15 @@ class Sprint3(unittest.TestCase):
         self.assertEqual(v["rows"][0]["page"],1)
         self.assertIsNone(v["verified_actuals"])
         self.assertEqual(snapshot(self.db,"elizabethtown")["candidates"],0)
+    def test_scan_checked_records_survive_rebuild(self):
+        from finance import import_reviewed_budget
+        import hashlib
+        index_document(self.db,self.items[0],b"fixture",[(1,"Total appropriation $200.00")])
+        payload=[dict(sha256=hashlib.sha256(b"fixture").hexdigest(),page=1,jurisdiction="hardin",fiscal_year="1978-79",fund="General Fund",amount_cents=20000,basis="Original budget appropriation",review="Synthetic test fixture")]
+        import_reviewed_budget(self.db,payload)
+        rebuild(self.db)
+        self.assertEqual(snapshot(self.db,"hardin",1978)["reviewed"][0]["amount_cents"],20000)
+        self.assertIsNone(snapshot(self.db,"hardin",1978)["verified_actuals"])
     def test_three_gis_layers_and_independent_failure(self):
         def fake(url,max_bytes):
             if "/0/query" in url:raise RuntimeError("unavailable")
