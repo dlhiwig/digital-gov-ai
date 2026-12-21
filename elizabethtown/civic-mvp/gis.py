@@ -44,3 +44,24 @@ def preview_url(lat,lon):
     delta=.008
     bbox=f"{max(-180,lon-delta)},{max(-90,lat-delta)},{min(180,lon+delta)},{min(90,lat+delta)}"
     return BASE+"/export?"+urllib.parse.urlencode({"bbox":bbox,"bboxSR":4326,"imageSR":4326,"size":"850,550","layers":"show:0,1,2","format":"png32","f":"image"})
+
+# Census boundaries are geographic context, not zoning, title, tax, or permit determinations.
+CENSUS_BASE="https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/tigerWMS_Current/MapServer"
+CENSUS_LAYERS=((82,"Census county"),(28,"Census incorporated place"))
+
+def query_boundaries(lat,lon,fetcher=fetch):
+    validate(lat,lon)
+    results=[]
+    for layer,label in CENSUS_LAYERS:
+        url=f"{CENSUS_BASE}/{layer}/query?"+urllib.parse.urlencode({"f":"json","geometry":f"{lon},{lat}","geometryType":"esriGeometryPoint","inSR":4326,"spatialRel":"esriSpatialRelIntersects","where":"STATE='21'","outFields":"NAME,GEOID","returnGeometry":"false"})
+        row={"layer":layer,"label":label,"source":url,"values":[],"status":"Unavailable"}
+        try:
+            data,_,_=fetcher(url,2*1024*1024)
+            result=json.loads(data)
+            if result.get("error") or not isinstance(result.get("features"),list):raise ValueError("Invalid GIS response")
+            row["values"]=[f"{f['attributes']['NAME']} (GEOID {f['attributes']['GEOID']})" for f in result["features"] if f.get("attributes",{}).get("NAME") and f["attributes"].get("GEOID")]
+            row["status"]="Match" if row["values"] else ("Feature labels missing" if result["features"] else "No intersecting Kentucky feature returned")
+            if result.get("exceededTransferLimit"):row["status"]+=" (partial response)"
+        except Exception:pass
+        results.append(row)
+    return results
