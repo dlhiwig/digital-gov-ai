@@ -112,3 +112,21 @@ A catalog entry is a discovery reference; a PDF document row means original PDF 
 were obtained and hashed, but not that text was checked against every page. Search
 and the local AI assistant draw on the PDF index only; catalog matches appear in a
 separate list and are never used by the generative assistant.
+
+## Sprint 3: historical records, finance and GIS
+
+```bash
+python app.py refresh --source county-budgets --years 1978 1990 2000 2010 2020 --prefer budget --limit-per-source 5
+python app.py refresh --source county-ordinances --years 1985 2005 2015 2024 --prefer nonbudget --limit-per-source 4
+python app.py finance-rebuild
+python app.py serve
+python -m unittest discover -s tests -v
+```
+
+Retain the existing private SQLite database and raw PDFs. Each refresh adds the official listing's explicitly linked URLs to `archive_inventory` (deduplicated across aliases). `--catalog-only` updates link metadata only. An archive reference is not a downloaded record, and may overlap an indexed PDF; years come from source labels and are not enactment dates. The budget selector skips nonbudget titles; archive search can contain false-positive links from the official keyword search. The two city record sources remain on collection hold; use a lawful local export and manual import.
+
+The financial dashboard filters by jurisdiction and archive/series year, shows document types and page-cited unverified currency candidates. Run finance-rebuild after imports; it regenerates the derived candidate table. Do not use its values as ledger entries, budget totals, final appropriations, or actual expenditures. OCR can omit or distort figures; the strict parser deliberately does not repair them. No audited actual-spending data has been loaded. Next inputs: official county audits, monthly treasurer reports, year-end statements and unrestricted cash balance via https://www.hardincountyky.gov/384/Financials; confirm permitted collection and accounting basis. City budget and audit PDFs require an approved lawful acquisition path.
+
+GIS: city ArcGIS REST MapServer layers 2 (Zone), 1 (Overzone/Title), and 0 (Zoning Amendment/HearingNumber). User-submitted coordinates use point intersection and retrieve only those label attributes. Results distinguish no features from unavailable layers; the map preview opens on the official server. County maps are separately linked, not queried, because parcel/zoning service schemas are not yet validated. No bulk property ingestion or official zoning determination. The local server does not log search query strings; queries are sent to the official GIS service.
+
+Tests use fixture data and mocked GIS responses. Live layer availability and map geometry interpretation require independent validation. This local research prototype is not an official public-facing service or production deployment.
