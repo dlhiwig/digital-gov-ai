@@ -25,6 +25,15 @@ First concrete implementation: an AI-ready civic data pipeline for the City of E
 - [ ] **Phase 1.4 — Milestone:** searchable index of the last ~2 years of council minutes.
 - [ ] Phase 2+: ordinances, permits, GIS layers, meeting audio (sketched in the plan).
 
+## Proposed research extension — Beaver Island, MI
+
+See [multi-township civic data pilot concept](docs/beaver-island-joint-digital-government.md). This is a public-source research proposal, not an authorized municipal partnership. It complements the existing Elizabethtown pilot.
+
+- [ ] Inventory Peaine and St. James township public sources.
+- [ ] Test jurisdiction-aware document ingestion and cited retrieval.
+- [ ] Evaluate accessible public-service discovery and shared GIS using public/synthetic data.
+- [ ] Obtain separate municipal authorization and legal/security review before any staff integration.
+
 ## Could work on (backlog / ideas)
 
 ### Data collection & curation
