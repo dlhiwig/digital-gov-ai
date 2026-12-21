@@ -98,5 +98,7 @@ def snapshot(conn,jurisdiction="",year=None,limit=30):
         FROM financial_evidence f JOIN documents d ON d.id=f.document_id
         JOIN pages p ON p.document_id=f.document_id AND p.page=f.page
         ORDER BY d.id DESC,f.page,f.line_number,f.char_offset""") if r["document_id"] in ids]
+    from intelligence import comparisons
+    actuals=[r for r in comparisons(conn,jurisdiction,year) if r["metric"]=="Total disbursements"]
     return {"documents":len(docs),"archive_references":len(archive),"candidates":len(candidates),
-            "categories":categories,"rows":candidates[:limit],"reviewed":reviewed,"verified_actuals":None}
+            "categories":categories,"rows":candidates[:limit],"reviewed":reviewed,"verified_actuals":actuals or None}
